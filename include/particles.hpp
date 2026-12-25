@@ -53,7 +53,7 @@ private:
     void respawnParticles();
     void pruneParticles();
     void rebuildRTree();
-    void updateParticleNeighborCount(Particle& particle) const;
+    void updateParticleNeighborCount(uint32_t id, Particle& particle) const;
     void updateParticleVelocity(Particle& particle) const;
 
     Config _config;

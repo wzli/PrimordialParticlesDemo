@@ -9,8 +9,12 @@
 #include <boost/program_options.hpp>
 
 #include <atomic>
+#include <cctype>
 #include <cmath>
+#include <exception>
 #include <iostream>
+#include <limits>
+#include <mutex>
 #include <thread>
 
 static constexpr char INDEX_RESPONSE[] =
@@ -171,7 +175,22 @@ int main(int argc, char* argv[]) {
             if (coords.size() < 2 || data.size() != sizeof(Particles::Point)) {
                 continue;
             }
-            uint32_t id = static_cast<uint32_t>(std::stoul(update.first));
+            if (update.first.empty() ||
+                    !std::isdigit(static_cast<unsigned char>(update.first[0]))) {
+                continue;
+            }
+            uint32_t id = 0;
+            try {
+                size_t parsed_len = 0;
+                unsigned long parsed = std::stoul(update.first, &parsed_len);
+                if (parsed_len != update.first.size() ||
+                        parsed > std::numeric_limits<uint32_t>::max()) {
+                    continue;
+                }
+                id = static_cast<uint32_t>(parsed);
+            } catch (const std::exception&) {
+                continue;
+            }
             auto& particle = particles.getParticles()[id] = {{coords[0], coords[1]}, {}};
             std::memcpy(&particle.velocity, data.data(), sizeof(Particles::Point));
         }
@@ -188,7 +207,7 @@ int main(int argc, char* argv[]) {
             entity.filter = vsm::Filter::NEAREST;
             entity.range = sim_config.simulation_radius;
             entity.data.resize(sizeof(Particles::Point));
-            entity.expiry = sim_interval * 5 * 1000 * 1000;
+            entity.expiry = static_cast<uint64_t>(sim_interval) * 5 * 1000 * 1000;
             std::memcpy(entity.data.data(), &particle.second.velocity, sizeof(Particles::Point));
             entities.emplace_back(std::move(entity));
         }
@@ -196,6 +215,7 @@ int main(int argc, char* argv[]) {
 
     std::atomic<float> origin_x(sim_config.simulation_origin.x());
     std::atomic<float> origin_y(sim_config.simulation_origin.y());
+    std::mutex mesh_mutex;
 
     // particle sim update timer
     http_server.addTimer(sim_interval, [&](int) {
@@ -211,24 +231,27 @@ int main(int argc, char* argv[]) {
     // default page
     http_server.addRequestHandler("/", [](zmq::message_t) {
         return zmq::message_t(
-                const_cast<char*>(INDEX_RESPONSE), sizeof(INDEX_RESPONSE), nullptr, nullptr);
+                const_cast<char*>(INDEX_RESPONSE), sizeof(INDEX_RESPONSE) - 1, nullptr, nullptr);
     });
 
     // spawn particle on click
     http_server.addRequestHandler("/spawn", [&particles](zmq::message_t msg) {
         float x, y;
         std::string req(static_cast<const char*>(msg.data()), msg.size());
-        if (sscanf(req.c_str(), "GET /spawn?x=%f&y=%f HTTP", &x, &y) == 2) {
+        if (sscanf(req.c_str(), "GET /spawn?x=%f&y=%f HTTP", &x, &y) == 2 && std::isfinite(x) &&
+                std::isfinite(y)) {
             Particles::Point position(x, y);
             boost::geometry::subtract_value(position, 0.5f);
             boost::geometry::multiply_value(
                     position, particles.getConfig().simulation_radius * M_SQRT2);
             boost::geometry::add_point(position, particles.getConfig().simulation_origin);
-            particles.spawnParticle(position);
+            if (std::isfinite(position.x()) && std::isfinite(position.y())) {
+                particles.spawnParticle(position);
+            }
         }
-        static constexpr char response_data[] = "HTTP/1.1 204 No Content\r\n";
+        static constexpr char response_data[] = "HTTP/1.1 204 No Content\r\n\r\n";
         return zmq::message_t(
-                const_cast<char*>(response_data), sizeof(response_data), nullptr, nullptr);
+                const_cast<char*>(response_data), sizeof(response_data) - 1, nullptr, nullptr);
     });
 
     // generate particle display
@@ -240,15 +263,20 @@ int main(int argc, char* argv[]) {
     });
 
     // generate network display
-    http_server.addRequestHandler("/network", [&mesh_node, &display, &sim_config](zmq::message_t) {
-        std::stringstream svg_stream;
-        display.drawNetworkSvg(svg_stream, mesh_node, sim_config.simulation_radius);
-        auto response = SVG_RESPONSE_HEADER + compress(svg_stream).str();
-        return zmq::message_t(response.c_str(), response.size());
-    });
+    http_server.addRequestHandler(
+            "/network", [&mesh_node, &display, &sim_config, &mesh_mutex](zmq::message_t) {
+                std::stringstream svg_stream;
+                {
+                    std::lock_guard<std::mutex> lock(mesh_mutex);
+                    display.drawNetworkSvg(svg_stream, mesh_node, sim_config.simulation_radius);
+                }
+                auto response = SVG_RESPONSE_HEADER + compress(svg_stream).str();
+                return zmq::message_t(response.c_str(), response.size());
+            });
 
     // sim origin migration timer
     mesh_node.getTransport().addTimer(mesh_interval, [&](int) {
+        std::lock_guard<std::mutex> lock(mesh_mutex);
         auto& self = mesh_node.getPeerTracker().getNodeInfo();
         for (const auto& connected_peer : mesh_node.getConnectedPeers()) {
             auto peer = mesh_node.getPeerTracker().getPeers().find(connected_peer);

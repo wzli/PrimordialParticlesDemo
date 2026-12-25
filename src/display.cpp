@@ -1,5 +1,37 @@
 #include <display.hpp>
 
+namespace {
+
+std::string escapeXml(const std::string& input) {
+    std::string out;
+    out.reserve(input.size());
+    for (char c : input) {
+        switch (c) {
+            case '&':
+                out += "&amp;";
+                break;
+            case '<':
+                out += "&lt;";
+                break;
+            case '>':
+                out += "&gt;";
+                break;
+            case '"':
+                out += "&quot;";
+                break;
+            case '\'':
+                out += "&apos;";
+                break;
+            default:
+                out += c;
+                break;
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
 void Display::writeSvgStartTag(std::stringstream& ss, float x, float y, float r) const {
     ss << "<svg xmlns=\"http://www.w3.org/2000/svg\" ";
     ss << "xmlns:xlink=\"http://www.w3.org/1999/xlink\" ";
@@ -12,7 +44,7 @@ void Display::writeSvgStartTag(std::stringstream& ss, float x, float y, float r)
 void Display::drawNetworkSvg(
         std::stringstream& ss, const vsm::MeshNode& mesh_node, float node_radius) const {
     const auto& self = mesh_node.getPeerTracker().getNodeInfo();
-    if (self.coordinates.empty()) {
+    if (self.coordinates.size() < 2) {
         return;
     }
     float r = node_radius * 2;
@@ -52,11 +84,11 @@ void Display::drawParticlesSvg(std::stringstream& ss, const Particles& particles
 
 void Display::drawNodeSvg(std::stringstream& ss, const vsm::NodeInfoT& node, float scale,
         const std::vector<float>* from) const {
-    if (node.coordinates.empty()) {
+    if (node.coordinates.size() < 2) {
         return;
     }
 
-    if (from) {
+    if (from && from->size() >= 2) {
         ss << "<line ";
         ss << "stroke=\"dimgray\" ";
         ss << "stroke-width=\".3\" ";
@@ -66,12 +98,17 @@ void Display::drawNodeSvg(std::stringstream& ss, const vsm::NodeInfoT& node, flo
         ss << "y2=\"" << node.coordinates[1] << "\" />\r\n";
     }
 
-    int addr_start = node.address.find("/") + 2;
-    int addr_len = node.address.rfind(":") - addr_start;
-    std::string link = node.address.substr(addr_start, addr_len);
+    size_t scheme = node.address.find("://");
+    size_t addr_start = (scheme == std::string::npos) ? 0 : scheme + 3;
+    size_t colon = node.address.rfind(':');
+    std::string link = (colon != std::string::npos && colon >= addr_start)
+                               ? node.address.substr(addr_start, colon - addr_start)
+                               : node.address.substr(addr_start);
+    std::string escaped_link = escapeXml(link);
+    std::string escaped_name = escapeXml(node.name);
 
-    ss << "<a target=\"_top\" xlink:href=\"http://" << (config.name_as_link ? node.name : link)
-       << "\" >\r\n";
+    ss << "<a target=\"_top\" xlink:href=\"http://"
+       << (config.name_as_link ? escaped_name : escaped_link) << "\" >\r\n";
     ss << "<g transform=\"translate(";
     ss << node.coordinates[0] << ",";
     ss << node.coordinates[1] << ") ";
@@ -84,10 +121,10 @@ void Display::drawNodeSvg(std::stringstream& ss, const vsm::NodeInfoT& node, flo
     ss << "<text text-anchor=\"middle\" fill=\"white\" ";
     ss << "font-family=\"Arial, sans-serif\" ";
     ss << "font-size=\"4\" >\r\n";
-    ss << "<tspan x=\"0\" y=\"-5\">" << link << "</tspan>\r\n";
+    ss << "<tspan x=\"0\" y=\"-5\">" << escaped_link << "</tspan>\r\n";
     ss << "<tspan x=\"0\" y=\"1\">(" << node.coordinates[0] << ", " << node.coordinates[1]
        << ")</tspan>\r\n";
-    ss << "<tspan x=\"0\" y=\"7\">" << node.name << "</tspan>\r\n";
+    ss << "<tspan x=\"0\" y=\"7\">" << escaped_name << "</tspan>\r\n";
     ss << "</text>";
     ss << "</g>";
     ss << "</a>\r\n";
