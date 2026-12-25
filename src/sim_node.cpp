@@ -8,6 +8,7 @@
 #include <boost/iostreams/filter/gzip.hpp>
 #include <boost/program_options.hpp>
 
+#include <atomic>
 #include <cmath>
 #include <iostream>
 #include <thread>
@@ -166,10 +167,13 @@ int main(int argc, char* argv[]) {
         auto entities = mesh_node.getEntities();
         for (const auto& update : entities.first) {
             const auto& coords = update.second.entity.coordinates;
-            uint32_t id = static_cast<uint32_t>(std::stoul(update.first));
-            auto& particle = particles.getParticles()[id] = {{coords[0], coords[1]}, {}, id};
             const auto& data = update.second.entity.data;
-            std::memcpy(&particle.velocity, data.data(), data.size());
+            if (coords.size() < 2 || data.size() != sizeof(Particles::Point)) {
+                continue;
+            }
+            uint32_t id = static_cast<uint32_t>(std::stoul(update.first));
+            auto& particle = particles.getParticles()[id] = {{coords[0], coords[1]}, {}};
+            std::memcpy(&particle.velocity, data.data(), sizeof(Particles::Point));
         }
     };
 
@@ -190,8 +194,13 @@ int main(int argc, char* argv[]) {
         }
     };
 
+    std::atomic<float> origin_x(sim_config.simulation_origin.x());
+    std::atomic<float> origin_y(sim_config.simulation_origin.y());
+
     // particle sim update timer
     http_server.addTimer(sim_interval, [&](int) {
+        particles.getConfig().simulation_origin.x(origin_x.load());
+        particles.getConfig().simulation_origin.y(origin_y.load());
         parse_particles();
         particles.update();
         generate_entities();
@@ -208,8 +217,8 @@ int main(int argc, char* argv[]) {
     // spawn particle on click
     http_server.addRequestHandler("/spawn", [&particles](zmq::message_t msg) {
         float x, y;
-        if (sscanf(static_cast<const char*>(msg.data()), "GET /spawn?x=%f&y=%f HTTP", &x, &y) ==
-                2) {
+        std::string req(static_cast<const char*>(msg.data()), msg.size());
+        if (sscanf(req.c_str(), "GET /spawn?x=%f&y=%f HTTP", &x, &y) == 2) {
             Particles::Point position(x, y);
             boost::geometry::subtract_value(position, 0.5f);
             boost::geometry::multiply_value(
@@ -252,13 +261,16 @@ int main(int argc, char* argv[]) {
             float dx = peer->second.node_info.coordinates[0] - self.coordinates[0];
             float dy = peer->second.node_info.coordinates[1] - self.coordinates[1];
             float d2 = dx * dx + dy * dy;
+            if (d2 <= 0.0f) {
+                continue;
+            }
             float d2_error = 2 * (sim_config.simulation_radius * sim_config.simulation_radius) - d2;
             float norm_factor = 1.0f / std::sqrt(d2);
             self.coordinates[0] -= distance_gain * d2_error * dx * norm_factor;
             self.coordinates[1] -= distance_gain * d2_error * dy * norm_factor;
         }
-        particles.getConfig().simulation_origin.x(self.coordinates[0]);
-        particles.getConfig().simulation_origin.y(self.coordinates[1]);
+        origin_x.store(self.coordinates[0]);
+        origin_y.store(self.coordinates[1]);
     });
 
     // worker thread runs mesh network
