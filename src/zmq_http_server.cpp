@@ -34,7 +34,7 @@ void ZmqHttpServer::poll(int timeout) {
     parsePath(path, sizeof(path), request_str.c_str());
     auto request_handler = _request_handlers.find(path);
     if (request_handler == _request_handlers.end()) {
-        sendResponse(request_handle, HTTP_404, sizeof(HTTP_404));
+        sendResponse(request_handle, HTTP_404, sizeof(HTTP_404) - 1);
         return;
     }
 
@@ -65,11 +65,12 @@ void ZmqHttpServer::parsePath(char* path, size_t len, const char* request_data) 
 }
 
 void ZmqHttpServer::sendResponse(zmq::message_t& request_handle, zmq::message_t& response) {
-    zmq::message_t response_handle(request_handle.data(), request_handle.size(), nullptr, nullptr);
-    sendMessage(response_handle);
-    sendMessage(response);
-    sendMessage(request_handle);
-    sendMessage(request_handle);
+    zmq::message_t response_handle(request_handle.data(), request_handle.size());
+    zmq::message_t close_frame;
+    if (!sendMessage(response_handle) || !sendMessage(response) || !sendMessage(request_handle) ||
+            !sendMessage(close_frame)) {
+        return;
+    }
 }
 
 void ZmqHttpServer::sendResponse(zmq::message_t& request_handle, const void* buf, int len) {

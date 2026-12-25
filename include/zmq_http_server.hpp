@@ -31,8 +31,9 @@ private:
     void sendResponse(zmq::message_t& request_handle, const void* buf, int len);
     void sendResponse(zmq::message_t& request_handle, zmq::message_t& response);
 
-    void sendMessage(zmq::message_t& msg) {
-        _http_socket.send(msg, zmq::send_flags::sndmore | zmq::send_flags::dontwait);
+    bool sendMessage(zmq::message_t& msg) {
+        return static_cast<bool>(
+                _http_socket.send(msg, zmq::send_flags::sndmore | zmq::send_flags::dontwait));
     }
 
     zmq::context_t _zmq_ctx;

@@ -51,7 +51,7 @@ p, h1 {
   <h1 id="title">Primordial Particles Simulation Mesh</h1>
   <p id="statusbar">Not Connected</p>
   <img id="particles" class="halfscreen" src="particles" >
-  <object id="network" class="halfscreen" data="network" type="image/svg+xml">
+  <object id="network" class="halfscreen" data="network" type="image/svg+xml"></object>
 </div>
 
 <script>
@@ -78,8 +78,12 @@ const updateNetwork = () => {
 
 const clickParticles = (e) => {
   const rect = particles.getBoundingClientRect()
-  const x = (e.clientX - rect.left) / (rect.right - rect.left)
-  const y = (e.clientY - rect.top) / (rect.bottom - rect.top)
+  const size = Math.max(rect.width, rect.height)
+  if (size <= 0) {
+    return
+  }
+  const x = (e.clientX - rect.left + (size - rect.width) / 2) / size
+  const y = (e.clientY - rect.top + (size - rect.height) / 2) / size
   fetch('spawn?x=' + x + '&y=' + y)
 }
 

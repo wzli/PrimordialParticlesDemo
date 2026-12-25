@@ -34,7 +34,7 @@ void Particles::update() {
     // simulate each particle
     for (auto& particle : _particles) {
         // update velocity
-        updateParticleNeighborCount(particle.second);
+        updateParticleNeighborCount(particle.first, particle.second);
         updateParticleVelocity(particle.second);
         // update position
         bg::add_point(particle.second.position, particle.second.velocity);
@@ -89,20 +89,24 @@ void Particles::rebuildRTree() {
 }
 
 void Particles::updateParticleVelocity(Particle& particle) const {
-    float rotation =
-            _config.alpha +
-            _config.beta * (particle.left_neighbors + particle.right_neighbors) *
-                    bg::math::sign<int>(particle.left_neighbors - particle.right_neighbors);
+    int turn_direction = (particle.left_neighbors > particle.right_neighbors) -
+                         (particle.left_neighbors < particle.right_neighbors);
+    float rotation = _config.alpha +
+                     _config.beta * (particle.left_neighbors + particle.right_neighbors) *
+                             turn_direction;
     bg::strategy::transform::rotate_transformer<bg::radian, float, 2, 2> rotation_matrix(rotation);
     bg::transform(particle.velocity, particle.velocity, rotation_matrix);
 }
 
-void Particles::updateParticleNeighborCount(Particle& particle) const {
+void Particles::updateParticleNeighborCount(uint32_t id, Particle& particle) const {
     particle.left_neighbors = 0;
     particle.right_neighbors = 0;
     particle.close_neighbors = 0;
     for (auto query_itr = _rtree.qbegin(bg::index::nearest(particle.position, _rtree.size()));
             query_itr != _rtree.qend(); ++query_itr) {
+        if (query_itr->second == id) {
+            continue;
+        }
         auto distance_squared = bg::comparable_distance(particle.position, query_itr->first);
         if (distance_squared > (_config.neighbor_radius * _config.neighbor_radius)) {
             break;
@@ -112,9 +116,10 @@ void Particles::updateParticleNeighborCount(Particle& particle) const {
         }
         Point neighbor_direction = query_itr->first;
         bg::subtract_point(neighbor_direction, particle.position);
-        if (bg::cross_product(neighbor_direction, particle.velocity).x() > 0) {
+        float cross = bg::cross_product(neighbor_direction, particle.velocity).x();
+        if (cross > 0) {
             ++particle.left_neighbors;
-        } else {
+        } else if (cross < 0) {
             ++particle.right_neighbors;
         }
     }
