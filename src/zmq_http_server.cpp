@@ -29,8 +29,9 @@ void ZmqHttpServer::poll(int timeout) {
     }
 
     // parse url path
-    char path[128];
-    parsePath(path, sizeof(path), static_cast<const char*>(request.data()));
+    char path[128] = {0};
+    std::string request_str(static_cast<const char*>(request.data()), request.size());
+    parsePath(path, sizeof(path), request_str.c_str());
     auto request_handler = _request_handlers.find(path);
     if (request_handler == _request_handlers.end()) {
         sendResponse(request_handle, HTTP_404, sizeof(HTTP_404));
@@ -43,13 +44,21 @@ void ZmqHttpServer::poll(int timeout) {
 }
 
 void ZmqHttpServer::parsePath(char* path, size_t len, const char* request_data) {
-    char format[16];
-    snprintf(format, sizeof(format), "GET %%%zus HTTP", len);
-    if (sscanf(static_cast<const char*>(request_data), format, path) < 1) {
+    if (len == 0) {
+        return;
+    }
+    path[0] = '\0';
+    if (len == 1) {
+        return;
+    }
+    char format[32];
+    snprintf(format, sizeof(format), "GET %%%zus HTTP", len - 1);
+    if (sscanf(request_data, format, path) < 1) {
+        path[0] = '\0';
         return;
     }
     char* c = path + 1;
-    while (isalnum(*c)) {
+    while (isalnum(static_cast<unsigned char>(*c))) {
         ++c;
     }
     *c = 0;

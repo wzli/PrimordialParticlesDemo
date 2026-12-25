@@ -21,7 +21,7 @@ Particles::Particles(Config config)
     if (_config.simulation_min_density <= 0) {
         throw std::invalid_argument("positive min particle density required");
     }
-    if (_config.simulation_max_density < _config.simulation_max_density) {
+    if (_config.simulation_max_density < _config.simulation_min_density) {
         throw std::invalid_argument("particle density max >= min required");
     }
 }
